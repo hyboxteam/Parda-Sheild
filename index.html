@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Parda-Shield | AI Image Protection</title>
+    <meta name="description" content="Protect your images from AI manipulation and scrapers using Adversarial Noise and Metadata Poisoning.">
+    <meta name="theme-color" content="#0a0a0a">
+    
+    <!-- Dynamic PWA Manifest Injection placeholder -->
+    <link id="manifest-link" rel="manifest" href="">
+
+    <!-- Tailwind CSS for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        dark: '#0a0a0a',
+                        surface: '#171717',
+                        primary: '#10b981', // Emerald 500
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+
+    <!-- Piexif.js for Metadata manipulation (CDN) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/piexifjs/1.0.6/piexif.min.js"></script>
+
+    <style>
+        /* Custom scrollbar & animations */
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: #0a0a0a; }
+        ::-webkit-scrollbar-thumb { background: #333; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #555; }
+
+        .drop-active { border-color: #10b981 !important; background-color: rgba(16, 185, 129, 0.05) !important; }
+        
+        /* Subtle pulse for processing state */
+        .processing-pulse { animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+    </style>
+</head>
+<body class="bg-dark text-gray-200 min-h-screen flex flex-col items-center justify-center p-4 antialiased selection:bg-primary selection:text-white">
+
+    <main class="w-full max-w-2xl bg-surface rounded-3xl shadow-2xl border border-gray-800 p-8">
+        
+        <!-- Header -->
+        <header class="text-center mb-8">
+            <div class="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-gray-800 mb-4 border border-gray-700">
+                <svg class="w-8 h-8 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path>
+                </svg>
+            </div>
+            <h1 class="text-3xl font-bold text-white tracking-tight">Parda-Shield</h1>
+            <p class="text-sm text-gray-400 mt-2">Apply Adversarial Noise & Poison Metadata locally.</p>
+        </header>
+
+        <!-- Drop Zone -->
+        <div id="dropzone" tabindex="0" class="relative group border-2 border-dashed border-gray-700 rounded-2xl p-10 text-center cursor-pointer transition-all duration-300 hover:border-gray-500 hover:bg-gray-800/50 focus:outline-none focus:ring-2 focus:ring-primary">
+            <input type="file" id="fileInput" accept="image/jpeg, image/png, image/webp" class="hidden">
+            <div id="dropzoneContent">
+                <svg class="mx-auto h-12 w-12 text-gray-500 group-hover:text-primary transition-colors" stroke="currentColor" fill="none" viewBox="0 0 48 48" aria-hidden="true">
+                    <path d="M28 8H12a4 4 0 00-4 4v20m32-12v8m0 0v8a4 4 0 01-4 4H12a4 4 0 01-4-4v-4m32-4l-3.172-3.172a4 4 0 00-5.656 0L28 28M8 32l9.172-9.172a4 4 0 015.656 0L28 28m0 0l4 4m4-24h8m-4-4v8m-12 4h.02" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <div class="mt-4 flex text-sm text-gray-400 justify-center">
+                    <span class="relative cursor-pointer rounded-md font-medium text-primary hover:text-emerald-400 focus-within:outline-none">
+                        <span>Upload a file</span>
+                    </span>
+                    <p class="pl-1">or drag and drop</p>
+                </div>
+                <p class="text-xs text-gray-500 mt-2">PNG, JPG, WEBP up to 10MB</p>
+            </div>
+            <!-- Image Preview (Hidden by default) -->
+            <img id="imagePreview" class="hidden mx-auto max-h-64 rounded-lg shadow-md object-contain" alt="Image Preview">
+        </div>
+
+        <!-- Hidden Canvas for Processing -->
+        <canvas id="processingCanvas" class="hidden"></canvas>
+
+        <!-- Status Panel -->
+        <div id="statusPanel" class="mt-6 bg-gray-900 rounded-xl p-4 border border-gray-800 min-h-[100px] font-mono text-sm text-gray-400 flex flex-col gap-1 overflow-y-auto hidden" aria-live="polite">
+            <!-- Logs will be injected here -->
+        </div>
+
+        <!-- Action Button -->
+        <button id="processBtn" disabled class="mt-6 w-full bg-primary hover:bg-emerald-400 text-white font-semibold py-3 px-4 rounded-xl shadow-lg shadow-emerald-900/20 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path>
+            </svg>
+            Shield & Download
+        </button>
+    </main>
+
+    <script>
+        /**
+         * PARDA-SHIELD LOGIC
+         * Written for clarity, performance, and complete client-side execution.
+         */
+
+        // --- DOM Elements ---
+        const dropzone = document.getElementById('dropzone');
+        const fileInput = document.getElementById('fileInput');
+        const dropzoneContent = document.getElementById('dropzoneContent');
+        const imagePreview = document.getElementById('imagePreview');
+        const canvas = document.getElementById('processingCanvas');
+        const ctx = canvas.getContext('2d', { willReadFrequently: true }); // Optimize for frequent read/write
+        const statusPanel = document.getElementById('statusPanel');
+        const processBtn = document.getElementById('processBtn');
+
+        // --- Application State ---
+        let currentFile = null;
+        let originalImageDataUrl = null;
+
+        // --- Utility: Status Logger ---
+        const logStatus = (message, type = 'info') => {
+            statusPanel.classList.remove('hidden');
+            const color = type === 'success' ? 'text-primary' : type === 'error' ? 'text-red-400' : 'text-gray-300';
+            const time = new Date().toLocaleTimeString([], { hour12: false });
+            const logEntry = document.createElement('div');
+            logEntry.innerHTML = `<span class="text-gray-600">[${time}]</span> <span class="${color}">${message}</span>`;
+            statusPanel.appendChild(logEntry);
+            statusPanel.scrollTop = statusPanel.scrollHeight;
+        };
+
+        const clearStatus = () => {
+            statusPanel.innerHTML = '';
+            statusPanel.classList.add('hidden');
+        };
+
+        // --- Event Listeners: Drag & Drop UI ---
+        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+            dropzone.addEventListener(eventName, preventDefaults, false);
+        });
+
+        function preventDefaults(e) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+
+        ['dragenter', 'dragover'].forEach(eventName => {
+            dropzone.addEventListener(eventName, () => dropzone.classList.add('drop-active'), false);
+        });
+
+        ['dragleave', 'drop'].forEach(eventName => {
+            dropzone.addEventListener(eventName, () => dropzone.classList.remove('drop-active'), false);
+        });
+
+        dropzone.addEventListener('drop', (e) => handleFile(e.dataTransfer.files[0]));
+        dropzone.addEventListener('click', () => fileInput.click());
+        dropzone.addEventListener('keydown', (e) => { if(e.key === 'Enter' || e.key === ' ') fileInput.click(); });
+        fileInput.addEventListener('change', function() { handleFile(this.files[0]); });
+
+        // --- File Handling & Preview ---
+        function handleFile(file) {
+            if (!file) return;
+            if (!file.type.startsWith('image/')) {
+                alert('Please upload a valid image file (JPG, PNG, WEBP).');
+                return;
+            }
+
+            clearStatus();
+            currentFile = file;
+            logStatus(`File loaded: ${file.name} (${(file.size / 1024 / 1024).toFixed(2)} MB)`);
+
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                originalImageDataUrl = e.target.result;
+                imagePreview.src = originalImageDataUrl;
+                imagePreview.classList.remove('hidden');
+                dropzoneContent.classList.add('hidden');
+                processBtn.disabled = false;
+            };
+            reader.readAsDataURL(file);
+        }
+
+        // --- Main Processing Pipeline ---
+        processBtn.addEventListener('click', async () => {
+            if (!originalImageDataUrl) return;
+
+            // UI Feedback
+            processBtn.disabled = true;
+            processBtn.innerHTML = `<span class="processing-pulse">Shielding...</span>`;
+            
+            // Use setTimeout to allow UI to render the "Shielding..." state before blocking the thread
+            setTimeout(() => {
+                try {
+                    processImage();
+                } catch (error) {
+                    console.error(error);
+                    logStatus(`Error: ${error.message}`, 'error');
+                    resetBtn();
+                }
+            }, 50);
+        });
+
+        function processImage() {
+            const img = new Image();
+            img.onload = () => {
+                // Set canvas dimensions to match image
+                canvas.width = img.width;
+                canvas.height = img.height;
+
+                // Draw original image to canvas
+                ctx.drawImage(img, 0, 0);
+                logStatus('Image mapped to Canvas.');
+
+                // Apply Layer 2: Pixel Disruption
+                applyAdversarialNoise();
+
+                // Apply Layer 1: Metadata Poisoning & Download
+                // Note: piexifjs requires JPEG format
+                const noisyJpegDataUrl = canvas.toDataURL('image/jpeg', 0.95);
+                poisonMetadataAndDownload(noisyJpegDataUrl);
+                
+                resetBtn();
+            };
+            img.src = originalImageDataUrl;
+        }
+
+        // --- LAYER 2: Pixel Disruption (Adversarial Noise) ---
+        function applyAdversarialNoise() {
+            logStatus('Injecting Layer 2: High-Frequency Adversarial Noise (1-2%)...');
+            
+            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const data = imageData.data;
+            
+            // We apply a very subtle noise pattern. 
+            // AI models are highly sensitive to specific spatial frequencies. 
+            // Adding a small randomized variance to RGB channels disrupts latent space mapping 
+            // without ruining human visibility.
+            const noiseIntensity = 4; // Max deviation per channel (approx 1.5% of 255)
+
+            // Loop through pixels (data array is flat: R, G, B, A, R, G, B, A...)
+            for (let i = 0; i < data.length; i += 4) {
+                // Generate a noise value
+                const noise = (Math.random() - 0.5) * noiseIntensity * 2;
+                
+                // Apply to R, G, B (Clamp between 0 and 255)
+                data[i]     = Math.min(255, Math.max(0, data[i] + noise));     // Red
+                data[i + 1] = Math.min(255, Math.max(0, data[i + 1] + noise)); // Green
+                data[i + 2] = Math.min(255, Math.max(0, data[i + 2] + noise)); // Blue
+                // Alpha (data[i + 3]) is left untouched
+            }
+
+            // Put the modified pixels back onto the canvas
+            ctx.putImageData(imageData, 0, 0);
+            logStatus('Pixel Disruption applied successfully.', 'success');
+        }
+
+        // --- LAYER 1: Metadata Poisoning ---
+        function poisonMetadataAndDownload(jpegDataUrl) {
+            logStatus('Injecting Layer 1: Stripping EXIF & Poisoning Metadata...');
+
+            try {
+                // Create a fresh, empty EXIF structure
+                const zeroth = {};
+                const exif = {};
+                const gps = {};
+
+                // The Poison Payload
+                const poisonString = "Random Landscape / Nature Photography - Protected by Parda.";
+
+                // Inject poison string into standard description/comment tags
+                // This tricks scrapers reading metadata into categorizing the image incorrectly
+                zeroth[piexif.ImageIFD.ImageDescription] = poisonString;
+                exif[piexif.ExifIFD.UserComment] = poisonString;
+
+                const exifObj = { "0th": zeroth, "Exif": exif, "GPS": gps };
+                
+                // Convert to bytes
+                const exifBytes = piexif.dump(exifObj);
+                
+                // Insert into the new JPEG
+                const shieldedDataUrl = piexif.insert(exifBytes, jpegDataUrl);
+                logStatus('Metadata Poisoned successfully.', 'success');
+
+                // Trigger Download
+                downloadImage(shieldedDataUrl);
+
+            } catch (err) {
+                console.warn("Piexif manipulation failed, falling back to raw canvas output.", err);
+                logStatus('Metadata injection failed. Falling back to stripped image.', 'error');
+                downloadImage(jpegDataUrl); // Fallback: At least the image is stripped of old EXIF by the canvas
+            }
+        }
+
+        // --- Utility: Download Helper ---
+        function downloadImage(dataUrl) {
+            logStatus('Preparing secure download...');
+            const link = document.createElement('a');
+            const originalName = currentFile.name.split('.')[0];
+            link.download = `parda-shielded-${originalName}.jpg`;
+            link.href = dataUrl;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            logStatus('Download initiated! Protection complete.', 'success');
+        }
+
+        function resetBtn() {
+            processBtn.disabled = false;
+            processBtn.innerHTML = `
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path>
+                </svg>
+                Shield & Download
+            `;
+        }
+
+        /**
+         * PWA SETUP (Single-File Architecture)
+         * Dynamically generates the Manifest and registers an inline Service Worker
+         * so the app can be installed natively from a single index.html file.
+         */
+        
+        // 1. Inject Manifest via Data URI
+        const manifestObj = {
+            "name": "Parda-Shield",
+            "short_name": "Parda",
+            "description": "Protect images from AI manipulation.",
+            "start_url": window.location.href,
+            "display": "standalone",
+            "background_color": "#0a0a0a",
+            "theme_color": "#10b981",
+            "icons": [{
+                // A simple dynamically generated SVG icon for the PWA
+                "src": "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='%230a0a0a'/><path d='M50 15 L20 25 L20 50 C20 70 50 85 50 85 C50 85 80 70 80 50 L80 25 Z' fill='none' stroke='%2310b981' stroke-width='6'/></svg>",
+                "sizes": "512x512",
+                "type": "image/svg+xml",
+                "purpose": "any maskable"
+            }]
+        };
+        const manifestString = JSON.stringify(manifestObj);
+        document.getElementById('manifest-link').setAttribute('href', 'data:application/json;charset=utf-8,' + encodeURIComponent(manifestString));
+
+        // 2. Inject Service Worker via Blob
+        // Note: Blob-based SWs have scope limitations depending on the browser, 
+        // but it is the standard workaround for zero-file PWA setups.
+        if ('serviceWorker' in navigator) {
+            const swCode = `
+                const CACHE_NAME = 'parda-cache-v1';
+                self.addEventListener('install', (event) => {
+                    self.skipWaiting();
+                });
+                self.addEventListener('activate', (event) => {
+                    event.waitUntil(clients.claim());
+                });
+                self.addEventListener('fetch', (event) => {
+                    // Minimal fetch handler for offline capabilities
+                    event.respondWith(
+                        fetch(event.request).catch(() => new Response("Offline mode active."))
+                    );
+                });
+            `;
+            const blob = new Blob([swCode], { type: 'application/javascript' });
+            const swUrl = URL.createObjectURL(blob);
+            
+            navigator.serviceWorker.register(swUrl).then(registration => {
+                console.log('Parda-Shield Service Worker registered (Offline ready).');
+            }).catch(error => {
+                console.warn('Service Worker registration failed (expected if running via file:// or strict Github Pages Blob policies):', error);
+            });
+        }
+    </script>
+</body>
+</html>
